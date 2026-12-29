@@ -1,3 +1,8 @@
+[CmdletBinding()]
+param(
+    [switch]$TestMode
+)
+
 $ErrorActionPreference = "Stop"
 
 if ([IntPtr]::Size -ne 4) {
@@ -625,17 +630,29 @@ $refresh.Add_Click({
         $processes.Count)
 })
 
-$inject.Add_Click({
+$injectAction = {
+    $dllError = ""
+    $fingerprint = ""
+    $targetError = ""
+    $injectError = ""
+
     if ([IntPtr]::Size -ne 4) {
         $status.Text = "FAIL: launcher is not 32-bit."
         return
     }
-    if ([string]::IsNullOrWhiteSpace($processCombo.Text)) {
-        $status.Text = "FAIL: select a process."
-        return
-    }
     if (![PeggleInjector]::ValidateDll($dllPath, [ref]$dllError)) {
         $status.Text = "FAIL: " + $dllError
+        return
+    }
+
+    if ($TestMode) {
+        $status.Text = "TEST PASS: DLL PE32/x86 validation passed." +
+            " No process or injection was accessed."
+        return
+    }
+
+    if ([string]::IsNullOrWhiteSpace($processCombo.Text)) {
+        $status.Text = "FAIL: select a process."
         return
     }
 
@@ -646,8 +663,6 @@ $inject.Add_Click({
     }
     $pid = [uint32]$match.Groups[1].Value
 
-    $fingerprint = ""
-    $targetError = ""
     if (![PeggleInjector]::ValidateTarget(
         $pid, [ref]$fingerprint, [ref]$targetError)) {
         $status.Text = "FAIL: " + $targetError
@@ -655,7 +670,6 @@ $inject.Add_Click({
     }
     $status.Text = "PASS: " + $fingerprint
 
-    $injectError = ""
     if (![PeggleInjector]::Inject($pid, $dllPath, [ref]$injectError)) {
         $status.Text = "FAIL: " + $injectError
         return
@@ -663,11 +677,32 @@ $inject.Add_Click({
     $status.Text = "SUCCESS: PeggleAimProbe.dll loaded in PID " +
         $pid + "`r`n" +
         "Look for the Probe badge; F1 menu / F2 trajectory."
-})
+}
+$inject.Add_Click($injectAction)
 
 $form.Add_Shown({
     $form.Activate()
-    $refresh.PerformClick()
+    if (-not $TestMode) {
+        $refresh.PerformClick()
+    }
 })
 
-[void]$form.ShowDialog()
+if ($TestMode) {
+    $processCombo.Text = "PID 1234 - test process"
+    $originalDllPath = $dllPath
+
+    $dllPath = Join-Path $scriptDirectory "missing-PeggleAimProbe.dll"
+    . $injectAction
+    $failureStatus = $status.Text
+
+    $dllPath = $originalDllPath
+    . $injectAction
+    $successStatus = $status.Text
+
+    Write-Output ("VALIDATION FAILURE TEST: " + $failureStatus)
+    Write-Output ("VALIDATION SUCCESS TEST: " + $successStatus)
+    $form.Dispose()
+}
+else {
+    [void]$form.ShowDialog()
+}
