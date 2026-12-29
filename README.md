@@ -3,6 +3,11 @@
 
 This project aims to decompile the English 1.01 executable of Peggle Deluxe from the steam release. Many variable or function names come from unstripped ports to other platforms cross-referenced with the target windows binary.
 
+## Probe Launcher
+
+The repository includes a Peggle-only GUI injector and matching x86 probe DLL:
+[tools/PeggleAimProbeLauncher/README.md](tools/PeggleAimProbeLauncher/README.md).
+
 <p align="center">
  <img src="https://github.com/teampopwork/Thunderball/raw/refs/heads/gh-pages/progress.svg" alt="Progress" />
 </p>
