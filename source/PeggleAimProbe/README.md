@@ -90,3 +90,20 @@ the game. Do not place it in a directory used by dgVoodoo or overwrite `ddraw.dl
 
 `ProbeRunDiagnostic` can be called from a debugger or injector to log the resolved
 native addresses and counts to `OutputDebugStringA`.
+
+## Hotkey diagnostics
+
+The DLL now polls F1 and F2 in the overlay timer thread as a fallback even if
+`RegisterHotKey` is rejected by another application. A small `Peggle Probe F1`
+badge should remain visible while the menu is closed. OutputDebugString markers
+include:
+
+- `DllMain process attach`
+- `Overlay thread started`
+- `Overlay window created`
+- `F1 RegisterHotKey result`
+- `F2 RegisterHotKey result`
+- `Overlay timer installed`
+- `Host window selected`
+- `F1 edge toggled` or `F2 edge toggled`
+- `ProbeRunDiagnostic` native scene counts

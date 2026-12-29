@@ -61,6 +61,11 @@ volatile bool gMenuVisible = false;
 volatile bool gTrajectoryVisible = false;
 HWND gHostWindow = NULL;
 HWND gOverlayWindow = NULL;
+HWND gFirstProcessWindow = NULL;
+volatile bool gF1Previous = false;
+volatile bool gF2Previous = false;
+volatile bool gHostLogged = false;
+volatile bool gHotkeyLogged = false;
 NativeScene gScene;
 
 ProbeStatus VerifyHostBuild()
@@ -109,6 +114,14 @@ void LogStatus(ProbeStatus status)
     _snprintf(message, sizeof(message),
         "[PeggleAimProbe] %s; PE32 timestamp=0x469B8AA5 SizeOfImage=0x2F1000",
         detail);
+    message[sizeof(message) - 1] = '\0';
+    OutputDebugStringA(message);
+}
+
+void LogDiagnostic(const char* format, DWORD value)
+{
+    char message[256];
+    _snprintf(message, sizeof(message), "[PeggleAimProbe] %s %08X", format, value);
     message[sizeof(message) - 1] = '\0';
     OutputDebugStringA(message);
 }
@@ -339,6 +352,8 @@ BOOL CALLBACK FindHostWindowProc(HWND window, LPARAM)
     GetWindowThreadProcessId(window, &processId);
     if (processId != GetCurrentProcessId() || !IsWindowVisible(window))
         return TRUE;
+    if (gFirstProcessWindow == NULL)
+        gFirstProcessWindow = window;
     char title[128] = "";
     GetWindowTextA(window, title, sizeof(title));
     if (strstr(title, "Peggle") != NULL)
@@ -352,7 +367,10 @@ BOOL CALLBACK FindHostWindowProc(HWND window, LPARAM)
 HWND FindHostWindow()
 {
     gHostWindow = NULL;
+    gFirstProcessWindow = NULL;
     EnumWindows(FindHostWindowProc, 0);
+    if (gHostWindow == NULL)
+        gHostWindow = gFirstProcessWindow;
     if (gHostWindow == NULL)
     {
         HWND foreground = GetForegroundWindow();
@@ -511,6 +529,24 @@ void DrawNativeTrajectory(BYTE* pixels, int width, int height)
 
 void UpdateOverlayFrame(HWND window)
 {
+    bool f1Down =
+        (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
+    bool f2Down =
+        (GetAsyncKeyState(VK_F2) & 0x8000) != 0;
+    if (f1Down && !gF1Previous)
+    {
+        gMenuVisible = !gMenuVisible;
+        LogDiagnostic("F1 edge toggled", VK_F1);
+    }
+    if (f2Down && !gF2Previous &&
+        gStatus == PROBE_STATUS_MATCH)
+    {
+        gTrajectoryVisible = !gTrajectoryVisible;
+        LogDiagnostic("F2 edge toggled", VK_F2);
+    }
+    gF1Previous = f1Down;
+    gF2Previous = f2Down;
+
     if (gStatus != PROBE_STATUS_MATCH)
     {
         gMenuVisible = false;
@@ -519,13 +555,31 @@ void UpdateOverlayFrame(HWND window)
 
     HWND host = FindHostWindow();
     if (host == NULL)
-        return;
+    {
+        host = GetDesktopWindow();
+        if (!gHostLogged)
+            LogDiagnostic("FALLBACK desktop host selected", (DWORD) host);
+    }
+    if (!gHostLogged)
+    {
+        LogDiagnostic("Host window selected", (DWORD) host);
+        gHostLogged = true;
+    }
     RECT rect;
-    if (!GetClientRect(host, &rect))
-        return;
     POINT origin = { 0, 0 };
-    if (!ClientToScreen(host, &origin))
-        return;
+    if (host == GetDesktopWindow())
+    {
+        GetWindowRect(host, &rect);
+        origin.x = rect.left;
+        origin.y = rect.top;
+    }
+    else
+    {
+        if (!GetClientRect(host, &rect))
+            return;
+        if (!ClientToScreen(host, &origin))
+            return;
+    }
 
     int width = rect.right - rect.left;
     int height = rect.bottom - rect.top;
@@ -605,6 +659,37 @@ void UpdateOverlayFrame(HWND window)
         }
         DeleteObject(font);
     }
+    else
+    {
+        int badgeLeft = width - 190;
+        if (badgeLeft < 0)
+            badgeLeft = 0;
+        FillRect(bytes, width, height, badgeLeft, 10, width - 10, 36,
+            20, 24, 32);
+
+        HFONT font = CreateFontA(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE,
+            FALSE, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, "Arial");
+        SelectObject(memory, font);
+        SetBkMode(memory, TRANSPARENT);
+        SetTextColor(memory, RGB(255, 255, 255));
+        char badge[64];
+        _snprintf(badge, sizeof(badge), "Peggle Probe F1 | %s",
+            gStatus == PROBE_STATUS_MATCH ? "MATCH" : "BLOCKED");
+        badge[sizeof(badge) - 1] = '\0';
+        TextOutA(memory, badgeLeft + 8, 18, badge, (int) strlen(badge));
+
+        for (int y = 0; y < height; ++y)
+        {
+            for (int x = 0; x < width; ++x)
+            {
+                BYTE* pixel = bytes + (y * width + x) * 4;
+                if (pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0)
+                    pixel[3] = 255;
+            }
+        }
+        DeleteObject(font);
+    }
 
     if (gTrajectoryVisible &&
         gStatus == PROBE_STATUS_MATCH)
@@ -632,10 +717,16 @@ LRESULT CALLBACK OverlayProc(HWND window, UINT message,
     if (message == WM_HOTKEY)
     {
         if (wParam == 1)
+        {
             gMenuVisible = !gMenuVisible;
+            LogDiagnostic("WM_HOTKEY F1 toggled", VK_F1);
+        }
         else if (wParam == 2 &&
             gStatus == PROBE_STATUS_MATCH)
+        {
             gTrajectoryVisible = !gTrajectoryVisible;
+            LogDiagnostic("WM_HOTKEY F2 toggled", VK_F2);
+        }
     }
     else if (message == WM_TIMER)
     {
@@ -677,11 +768,20 @@ DWORD WINAPI OverlayThread(LPVOID)
         0, 0, 100, 100,
         NULL, NULL, instance, NULL);
     if (gOverlayWindow == NULL)
+    {
+        LogDiagnostic("Overlay CreateWindow failed", GetLastError());
         return 0;
+    }
+    LogDiagnostic("Overlay window created", (DWORD) gOverlayWindow);
 
-    RegisterHotKey(gOverlayWindow, 1, 0, VK_F1);
-    RegisterHotKey(gOverlayWindow, 2, 0, VK_F2);
+    BOOL f1Registered =
+        RegisterHotKey(gOverlayWindow, 1, 0, VK_F1);
+    BOOL f2Registered =
+        RegisterHotKey(gOverlayWindow, 2, 0, VK_F2);
+    LogDiagnostic("F1 RegisterHotKey result", f1Registered);
+    LogDiagnostic("F2 RegisterHotKey result", f2Registered);
     SetTimer(gOverlayWindow, 1, 33, NULL);
+    LogDiagnostic("Overlay timer installed", 33);
     ShowWindow(gOverlayWindow, SW_SHOWNOACTIVATE);
 
     MSG message;
@@ -748,9 +848,18 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
     {
         gStatus = VerifyHostBuild();
         LogStatus(gStatus);
+        LogDiagnostic("DllMain process attach", GetCurrentProcessId());
         HANDLE thread = CreateThread(NULL, 0, OverlayThread, NULL, 0, NULL);
         if (thread != NULL)
+        {
+            LogDiagnostic("Overlay thread started", GetThreadId(thread));
             CloseHandle(thread);
+        }
+        else
+        {
+            LogDiagnostic("Overlay thread CreateThread failed",
+                GetLastError());
+        }
     }
     else if (reason == DLL_PROCESS_DETACH && gOverlayWindow != NULL)
     {
