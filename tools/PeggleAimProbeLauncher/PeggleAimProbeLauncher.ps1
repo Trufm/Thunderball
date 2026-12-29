@@ -645,12 +645,6 @@ $injectAction = {
         return
     }
 
-    if ($TestMode) {
-        $status.Text = "TEST PASS: DLL PE32/x86 validation passed." +
-            " No process or injection was accessed."
-        return
-    }
-
     if ([string]::IsNullOrWhiteSpace($processCombo.Text)) {
         $status.Text = "FAIL: select a process."
         return
@@ -661,21 +655,29 @@ $injectAction = {
         $status.Text = "FAIL: PID not found in selection."
         return
     }
-    $pid = [uint32]$match.Groups[1].Value
+    $targetProcessId = [uint32]$match.Groups[1].Value
+
+    if ($TestMode) {
+        $fingerprint = "TEST STUB PE32=true timestamp=469B8AA5 SizeOfImage=002F1000"
+        $status.Text = "TEST PASS: parsed target PID " +
+            $targetProcessId +
+            "; ValidateTarget and Inject are stubbed; no process or injection."
+        return
+    }
 
     if (![PeggleInjector]::ValidateTarget(
-        $pid, [ref]$fingerprint, [ref]$targetError)) {
+        $targetProcessId, [ref]$fingerprint, [ref]$targetError)) {
         $status.Text = "FAIL: " + $targetError
         return
     }
     $status.Text = "PASS: " + $fingerprint
 
-    if (![PeggleInjector]::Inject($pid, $dllPath, [ref]$injectError)) {
+    if (![PeggleInjector]::Inject($targetProcessId, $dllPath, [ref]$injectError)) {
         $status.Text = "FAIL: " + $injectError
         return
     }
     $status.Text = "SUCCESS: PeggleAimProbe.dll loaded in PID " +
-        $pid + "`r`n" +
+        $targetProcessId + "`r`n" +
         "Look for the Probe badge; F1 menu / F2 trajectory."
 }
 $inject.Add_Click($injectAction)
@@ -688,7 +690,9 @@ $form.Add_Shown({
 })
 
 if ($TestMode) {
-    $processCombo.Text = "PID 1234 - test process"
+    $processCombo.Items.Clear()
+    $processCombo.Items.Add("PID 1234 - test process")
+    $processCombo.SelectedIndex = 0
     $originalDllPath = $dllPath
 
     $dllPath = Join-Path $scriptDirectory "missing-PeggleAimProbe.dll"

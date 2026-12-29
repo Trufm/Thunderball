@@ -32,6 +32,18 @@ The launcher will report:
 No success is reported unless the remote thread returns a module handle and
 `PeggleAimProbe.dll` appears in the process module list.
 
+## Safe test mode
+
+Run:
+
+```bat
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File PeggleAimProbeLauncher.ps1 -TestMode
+```
+
+Test mode runs the real missing-DLL and PE32/x86 validation paths, parses a
+stub PID, and skips `ValidateTarget`, `Inject`, process access, and remote
+threads.
+
 ## Diagnostics
 
 Use Process Hacker or Windows Debug/DebugView to capture
